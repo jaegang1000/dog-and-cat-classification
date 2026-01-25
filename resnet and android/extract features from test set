@@ -1,0 +1,58 @@
+import torch
+import numpy as np
+from torchvision import models, transforms, datasets
+from torch.utils.data import DataLoader
+
+# --- 이전 셀에서 정의된 변수들을 다시 확인하거나 로드합니다. ---
+DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+MODEL_PATH = "/content/drive/MyDrive/project_k7/softmax/resnet18/seed42_1_accuracy97.43.pth" # 현재 모델 경로
+
+# 데이터 디렉토리
+data_dir = "/content/drive/MyDrive/project_k7"
+
+# 전처리 파이프라인 (평가용)
+eval_tf = transforms.Compose([
+    transforms.Resize(256),
+    transforms.CenterCrop(224),
+    transforms.ToTensor(),
+    transforms.Normalize(mean=[0.485,0.456,0.406], std=[0.229,0.224,0.225]),
+])
+
+# 테스트 데이터셋 및 데이터 로더
+test_ds  = datasets.ImageFolder(f"{data_dir}/test_set", transform=eval_tf)
+test_loader  = DataLoader(test_ds,  batch_size=32, shuffle=False, num_workers=2, pin_memory=True)
+
+# --- 모델 로드 --- (이전 셀에서 모델이 정의되지 않았을 경우를 대비)
+model_feature_extractor = models.resnet18(weights=None) # 사전 학습 가중치 없이 초기화
+num_ftrs = model_feature_extractor.fc.in_features
+model_feature_extractor.fc = torch.nn.Identity() # fc 레이어를 Identity로 변경하여 특징 추출
+
+# 저장된 state_dict 로드
+state = torch.load(MODEL_PATH, map_location=DEVICE)
+if isinstance(state, dict) and "state_dict" in state:
+    model_feature_extractor.load_state_dict(state["state_dict"], strict=False) # strict=False로 fc layer의 불일치 무시
+else:
+    # 만약 state_dict에 fc layer가 포함되어 있다면, fc layer를 복원한 후에 로드해야 합니다.
+    # 여기서는 특징 추출을 위해 fc를 Identity로 변경했으므로, state_dict에 fc 가중치가 있더라도 무시해야 합니다.
+    # 더 안전한 방법은 원래 모델을 로드하고, 그 모델의 fc를 교체하기 전에 state_dict를 로드하는 것입니다.
+    # 여기서는 모델의 마지막 `fc` 레이어를 로드하지 않기 위해, `strict=False`를 사용합니다.
+    model_feature_extractor.load_state_dict(state, strict=False)
+
+model_feature_extractor.to(DEVICE).eval() # 모델을 장치로 이동하고 평가 모드로 설정
+
+all_features = []
+all_labels_for_tsne = []
+
+print("Extracting features...")
+with torch.no_grad():
+    for images, labels in test_loader:
+        images = images.to(DEVICE)
+        features = model_feature_extractor(images) # 특징 추출
+        all_features.append(features.cpu().numpy())
+        all_labels_for_tsne.extend(labels.cpu().numpy())
+
+all_features = np.concatenate(all_features, axis=0)
+all_labels_for_tsne = np.array(all_labels_for_tsne)
+
+print(f"Extracted features shape: {all_features.shape}")
+print(f"Extracted labels shape: {all_labels_for_tsne.shape}")
