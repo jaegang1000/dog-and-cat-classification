@@ -9,11 +9,12 @@
     <ImageView
         android:id="@+id/image_view"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
+        android:layout_height="wrap_content"
+        android:maxHeight="380dp"
         android:adjustViewBounds="true"
         android:scaleType="fitCenter"
         android:contentDescription="@string/app_name" />
+    
 
     <ProgressBar
         android:id="@+id/loading_spinner"
