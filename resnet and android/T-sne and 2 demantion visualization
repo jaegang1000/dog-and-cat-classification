@@ -1,0 +1,31 @@
+from sklearn.manifold import TSNE
+import matplotlib.pyplot as plt
+import seaborn as sns
+import pandas as pd # pandas 라이브러리 임포트
+
+# --- 이전 셀에서 정의된 변수들을 다시 확인하거나 로드합니다. ---
+# all_features, all_labels_for_tsne는 이전 셀에서 추출되었습니다.
+IDX2CLASS = {0: "cat", 1: "dog"}
+
+print("Applying t-SNE (this may take a few minutes)...")
+tsne = TSNE(n_components=2, random_state=42, perplexity=30, max_iter=1000) # 2차원으로 축소, n_iter 대신 max_iter 사용
+tsne_results = tsne.fit_transform(all_features)
+
+# 시각화를 위한 DataFrame 생성
+tsne_df = pd.DataFrame(data=tsne_results, columns=['Dimension 1', 'Dimension 2'])
+tsne_df['Class'] = [IDX2CLASS[label] for label in all_labels_for_tsne]
+
+plt.figure(figsize=(10, 8))
+sns.scatterplot(
+    x='Dimension 1', y='Dimension 2',
+    hue='Class',
+    palette=sns.color_palette("hls", len(IDX2CLASS)), # 클래스 수에 맞게 팔레트 생성
+    data=tsne_df,
+    legend='full',
+    alpha=0.7
+)
+plt.title('t-SNE Visualization of ResNet18 Features on Test Set')
+plt.xlabel('t-SNE Dimension 1')
+plt.ylabel('t-SNE Dimension 2')
+plt.grid(True, linestyle='--', alpha=0.6)
+plt.show()
