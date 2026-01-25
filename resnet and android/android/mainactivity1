@@ -1,0 +1,199 @@
+package com.example.dogcatclassification; // 이 액티비티가 속한 패키지(앱 고유 경로)
+
+import android.Manifest; // 권한(카메라 등) 상수(Manifest.permission.*)를 쓰기 위한 import
+import android.content.Intent; // 액티비티/앱 간 이동 및 카메라 호출에 쓰는 Intent
+import android.content.pm.PackageManager; // 권한 승인 여부 확인에 쓰는 클래스
+import android.graphics.Bitmap; // 이미지(비트맵) 객체
+import android.graphics.BitmapFactory; // 파일/리소스에서 Bitmap 디코딩
+import android.graphics.Matrix; // 이미지 회전/변환 행렬(Exif 회전 보정에 사용)
+import android.net.Uri; // FileProvider로 만든 파일 URI를 다루기 위한 클래스
+import android.os.Bundle; // 액티비티 상태(savedInstanceState) 저장/복구에 사용
+import android.os.Environment; // 외부 저장소 디렉터리 타입 상수(PICTURES 등)
+import android.provider.MediaStore; // 카메라 촬영 Intent(MediaStore.ACTION_IMAGE_CAPTURE) 및 EXTRA_OUTPUT
+import android.util.Log; // 로그 출력(Log.e 등)
+import android.widget.Button; // 버튼 위젯
+import android.widget.ImageView; // 이미지 표시 위젯
+import android.widget.Toast; // 짧은 메시지(토스트) 출력
+
+import androidx.activity.result.ActivityResultLauncher; // startActivityForResult 대체(결과 콜백 처리)
+import androidx.activity.result.contract.ActivityResultContracts; // ActivityResult 계약(카메라 실행 등)
+import androidx.annotation.NonNull; // null 불가 표시(컴파일러/린트 힌트)
+import androidx.appcompat.app.AppCompatActivity; // AppCompat 기반 액티비티
+import androidx.core.app.ActivityCompat; // 권한 요청을 위한 호환 API
+import androidx.core.content.ContextCompat; // 권한 체크를 위한 호환 API
+import androidx.core.content.FileProvider; // 파일을 안전한 content:// URI로 공유하기 위한 Provider
+import androidx.exifinterface.media.ExifInterface; // 이미지 EXIF(회전 정보 등) 읽기
+
+import java.io.File; // 파일 객체
+import java.io.FileOutputStream; // 파일로 바이트 출력(압축 저장)
+import java.io.IOException; // I/O 예외 처리
+
+public class MainActivity1 extends AppCompatActivity { // 촬영(카메라) 담당 액티비티
+
+    private static final int CAMERA_PERMISSION_REQUEST_CODE = 100; // 카메라 권한 요청 결과를 구분하는 요청 코드
+    private static final String FILE_PROVIDER_AUTHORITY = // FileProvider authority(Manifest에 등록된 값과 일치해야 함)
+            "com.example.dogcatclassification.fileprovider"; // content:// URI 생성 시 사용되는 authority 문자열
+
+    private ActivityResultLauncher<Intent> cameraLauncher; // 카메라 Intent 실행하고 결과를 받는 런처
+    private String currentPhotoPath; // 현재 촬영 이미지가 저장된 실제 파일 경로(절대경로)
+    private ImageView imageView; // (현재 코드에서는 사용 안 하지만) 화면에 이미지 보여줄 ImageView 참조
+
+    private static final String KEY_PHOTO_PATH = "photo_path"; // onSaveInstanceState에 저장/복구할 키 이름
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) { // 액티비티가 생성될 때 호출(초기화 위치)
+        super.onCreate(savedInstanceState); // 부모 클래스 초기화(필수)
+        setContentView(R.layout.activity_main); // 화면 레이아웃(activity_main.xml) 연결
+
+        if (savedInstanceState != null) { // 이전에 액티비티가 죽었다가 복구되는 경우
+            currentPhotoPath = savedInstanceState.getString(KEY_PHOTO_PATH); // 저장해둔 사진 경로 복구
+        }
+
+        Button cameraButton = findViewById(R.id.btnCamera); // 레이아웃에서 카메라 버튼 찾기
+        imageView = findViewById(R.id.imageView); // 레이아웃에서 ImageView 찾기(현재 코드에서는 표시용으로 미사용)
+
+        cameraLauncher = registerForActivityResult( // Activity Result API로 카메라 실행 결과 콜백 등록
+                new ActivityResultContracts.StartActivityForResult(), // Intent 실행 후 result를 받는 계약
+                result -> { // 카메라 실행 결과 콜백(람다)
+                    if (result.getResultCode() != RESULT_OK) { // 사용자가 촬영을 취소했거나 실패한 경우
+                        Toast.makeText(this, "촬영 취소", Toast.LENGTH_SHORT).show(); // 사용자에게 토스트 표시
+                        return; // 이후 처리 중단
+                    }
+
+                    if (currentPhotoPath == null) { // 파일 경로가 설정되지 않은 경우(비정상)
+                        Toast.makeText(this, "사진 경로 없음", Toast.LENGTH_SHORT).show(); // 에러 안내
+                        return; // 중단
+                    }
+
+                    File imageFile = new File(currentPhotoPath); // 경로로 File 객체 생성
+                    if (!imageFile.exists()) { // 실제로 파일이 없으면(저장 실패/경로 오류)
+                        Toast.makeText(this, "사진 저장 실패", Toast.LENGTH_SHORT).show(); // 사용자 안내
+                        Log.e("MainActivity1", "File not found: " + currentPhotoPath); // 디버깅용 로그
+                        return; // 중단
+                    }
+
+                    compressImageFile(currentPhotoPath, 90); // 파일을 압축+회전보정+리사이즈(품질 90)로 다시 저장
+
+                    Intent intent = new Intent(MainActivity1.this, MainActivity2.class); // 다음 화면(MainActivity2)로 이동 Intent 생성
+                    intent.putExtra("image_path", currentPhotoPath); // 다음 액티비티에 이미지 경로 전달
+                    startActivity(intent); // MainActivity2 실행
+                    finish(); // 현재(MainActivity1) 종료(뒤로가기 시 돌아오지 않게)
+                }
+        );
+
+        cameraButton.setOnClickListener(v -> { // 카메라 버튼 클릭 리스너
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) // 카메라 권한이
+                    == PackageManager.PERMISSION_GRANTED) { // 이미 허용된 상태면
+                launchCameraIntent(); // 카메라 실행
+            } else { // 권한이 없으면
+                ActivityCompat.requestPermissions( // 런타임 권한 요청
+                        this, // 요청을 보낼 액티비티
+                        new String[]{Manifest.permission.CAMERA}, // 요청할 권한 목록(카메라)
+                        CAMERA_PERMISSION_REQUEST_CODE // 결과를 구분할 requestCode
+                );
+            }
+        });
+    }
+
+    private void launchCameraIntent() { // 카메라 앱을 실행하는 함수
+        Intent takePictureIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE); // 기본 카메라 앱 실행 Intent
+        if (takePictureIntent.resolveActivity(getPackageManager()) == null) { // 이 Intent를 처리할 카메라 앱이 없으면
+            Toast.makeText(this, "카메라 앱 없음", Toast.LENGTH_SHORT).show(); // 사용자 안내
+            return; // 중단
+        }
+
+        File photoFile = createImageFile(); // 촬영 결과를 저장할 빈 파일(임시 파일) 생성
+        if (photoFile == null) { // 파일 생성 실패 시
+            Toast.makeText(this, "파일 생성 실패", Toast.LENGTH_SHORT).show(); // 안내
+            return; // 중단
+        }
+
+        Uri photoUri = FileProvider.getUriForFile(this, FILE_PROVIDER_AUTHORITY, photoFile); // 파일을 content:// URI로 변환(FileProvider 필요)
+
+        takePictureIntent.putExtra(MediaStore.EXTRA_OUTPUT, photoUri); // 촬영 결과 저장 위치를 카메라 앱에 알려줌(원본 크기 저장)
+        takePictureIntent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION); // 카메라 앱에 URI 쓰기 권한 임시 부여
+        takePictureIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); // 카메라 앱에 URI 읽기 권한 임시 부여
+
+        cameraLauncher.launch(takePictureIntent); // 카메라 앱 실행(결과는 위 콜백으로 돌아옴)
+    }
+
+    private File createImageFile() { // 촬영 결과를 저장할 파일을 만드는 함수
+        File storageDir = getExternalFilesDir(Environment.DIRECTORY_PICTURES); // 앱 전용 외부 저장소/Pictures 디렉터리 가져오기
+        if (storageDir != null && !storageDir.exists()) storageDir.mkdirs(); // 디렉터리가 없으면 생성
+
+        try { // 파일 생성은 예외 발생 가능
+            File image = File.createTempFile("captured_image_", ".jpg", storageDir); // 임시 파일 생성(이름 prefix+suffix, 디렉터리 지정)
+            currentPhotoPath = image.getAbsolutePath(); // 생성된 파일의 절대경로 저장(나중에 사용)
+            return image; // 생성된 파일 반환
+        } catch (IOException e) { // 파일 생성 실패(권한/저장공간/경로 문제 등)
+            e.printStackTrace(); // 스택트레이스 출력
+            return null; // 실패 표시
+        }
+    }
+
+    private void compressImageFile(String inputPath, int quality) { // 이미지 파일을 회전 보정/리사이즈/재압축하는 함수
+        try { // 전체 과정에서 예외 발생 가능
+            Bitmap bitmap = BitmapFactory.decodeFile(inputPath); // 파일에서 Bitmap으로 디코딩(메모리에 로드)
+            if (bitmap == null) return; // 디코딩 실패면 종료
+
+            ExifInterface exif = new ExifInterface(inputPath); // EXIF 정보를 읽기 위해 ExifInterface 생성
+            int orientation = exif.getAttributeInt( // EXIF 회전값을 가져옴
+                    ExifInterface.TAG_ORIENTATION, // 회전 태그
+                    ExifInterface.ORIENTATION_NORMAL // 태그가 없으면 기본값(회전 없음)
+            );
+
+            Matrix matrix = new Matrix(); // 회전 행렬 생성
+            switch (orientation) { // EXIF 방향에 따라 회전 각도 지정
+                case ExifInterface.ORIENTATION_ROTATE_90:  matrix.postRotate(90);  break; // 90도 회전
+                case ExifInterface.ORIENTATION_ROTATE_180: matrix.postRotate(180); break; // 180도 회전
+                case ExifInterface.ORIENTATION_ROTATE_270: matrix.postRotate(270); break; // 270도 회전
+            }
+
+            if (orientation != ExifInterface.ORIENTATION_NORMAL) { // 회전이 필요하면
+                bitmap = Bitmap.createBitmap( // 회전된 새 Bitmap 생성(원본을 변환)
+                        bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), matrix, true
+                );
+            }
+
+            int width = bitmap.getWidth(); // 현재 비트맵 너비
+            int height = bitmap.getHeight(); // 현재 비트맵 높이
+
+            int maxW = 1000; // 최대 너비 제한(리사이즈 기준)
+            if (width > maxW) { // 너비가 최대 너비보다 크면 축소
+                float scale = (float) maxW / width; // 축소 비율 계산
+                int newH = (int) (height * scale); // 비율에 맞춰 새 높이 계산
+                bitmap = Bitmap.createScaledBitmap(bitmap, maxW, newH, true); // 리사이즈된 Bitmap 생성
+            }
+
+            try (FileOutputStream out = new FileOutputStream(inputPath)) { // 같은 경로에 다시 저장(기존 파일 덮어쓰기), try-with-resources로 자동 close
+                bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out); // JPEG로 재압축 저장(quality: 0~100)
+            }
+
+        } catch (Exception e) { // EXIF 읽기/디코딩/저장 중 예외
+            e.printStackTrace(); // 스택트레이스 출력
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult( // 권한 요청 결과 콜백
+                                            int requestCode, // 어떤 요청인지 구분하는 코드
+                                            @NonNull String[] permissions, // 요청한 권한 목록
+                                            @NonNull int[] grantResults // 각 권한에 대한 승인/거부 결과
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults); // 부모 처리 호출(기본 동작 유지)
+
+        if (requestCode == CAMERA_PERMISSION_REQUEST_CODE) { // 카메라 권한 요청 결과인지 확인
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) { // 하나 이상 결과가 있고 첫 권한이 승인되었으면
+                launchCameraIntent(); // 권한을 받았으니 카메라 실행
+            } else { // 거부된 경우
+                Toast.makeText(this, "카메라 권한 필요", Toast.LENGTH_SHORT).show(); // 안내
+            }
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) { // 액티비티가 종료/회전 등으로 상태 저장할 때 호출
+        super.onSaveInstanceState(outState); // 부모 처리 호출
+        outState.putString(KEY_PHOTO_PATH, currentPhotoPath); // 현재 사진 경로를 Bundle에 저장(회전/프로세스 종료 대비)
+    }
+}
