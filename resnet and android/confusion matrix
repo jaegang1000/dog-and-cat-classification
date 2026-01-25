@@ -1,0 +1,79 @@
+import torch # PyTorch 라이브러리 임포트
+import torch.nn as nn # 신경망 모듈 임포트
+from sklearn.metrics import confusion_matrix, classification_report # 혼동 행렬과 분류 보고서 생성을 위한 sklearn 모듈 임포트
+import seaborn as sns # 시각화를 위한 Seaborn 라이브러리 임포트
+import matplotlib.pyplot as plt # 그래프 생성을 위한 Matplotlib 라이브러리 임포트
+import numpy as np # 숫자 계산을 위한 NumPy 라이브러리 임포트
+from torchvision import models # ResNet 아키텍처 모델 임포트
+from torch.utils.data import DataLoader, Dataset # DataLoader와 Dataset 임포트
+from torchvision import transforms, datasets # 이미지 전처리 및 데이터셋 임포트
+
+# --- Dependencies from previous cells --- (Ensuring they are defined)
+DEVICE = "cuda" if torch.cuda.is_available() else "cpu" # GPU 사용 가능 여부에 따라 장치 설정
+IDX2CLASS = {0: "cat", 1: "dog"} # 클래스 인덱스와 이름 매핑 딕셔너리
+MODEL_PATH = "" # 저장된 모델 파일 경로
+
+# Data directory (from initial setup)
+data_dir = "" # 데이터셋이 저장된 기본 디렉토리 경로
+
+# Evaluation data preprocessing (from initial setup)
+eval_tf = transforms.Compose([ # 평가 데이터 전처리 파이프라인 정의
+    transforms.Resize(256), # 이미지를 256x256 픽셀로 크기 조정
+    transforms.CenterCrop(224), # 이미지 중앙을 224x224 픽셀로 자르기
+    transforms.ToTensor(), # 이미지를 PyTorch Tensor로 변환하고 픽셀 값을 [0, 1] 범위로 정규화
+    transforms.Normalize(mean=[0.485,0.456,0.406], std=[0.229,0.224,0.225]), # ImageNet 통계값으로 정규화
+])
+
+# Test dataset and loader (from initial setup)
+test_ds  = datasets.ImageFolder(f"{data_dir}/test_set",     transform=eval_tf) # 테스트 데이터셋 로드
+test_loader  = DataLoader(test_ds,  batch_size=32, shuffle=False, num_workers=2, pin_memory=True) # 테스트 데이터 로더 설정
+
+# --- Model Loading --- (Explicitly load the model)
+model = models.resnet18(weights=None) # 사전 학습된 가중치 없이 ResNet18 모델 초기화
+model.fc = nn.Linear(model.fc.in_features, 2) # 모델의 마지막 FC 레이어를 2개 클래스에 맞게 조정
+
+# Load the saved state dictionary
+state = torch.load(MODEL_PATH, map_location=DEVICE) # 저장된 모델의 state_dict 로드
+if isinstance(state, dict) and "state_dict" in state: # state가 딕셔너리 형태이고 'state_dict' 키가 있다면
+    model.load_state_dict(state["state_dict"], strict=True) # 'state_dict' 값을 모델에 로드
+else: # 그렇지 않다면 state 자체를 모델에 로드
+    model.load_state_dict(state, strict=True)
+
+model.to(DEVICE) # 모델을 설정된 장치(GPU 또는 CPU)로 이동
+
+# Store true labels and predictions
+all_labels = [] # 실제 레이블을 저장할 리스트 초기화
+all_predictions = [] # 모델의 예측값을 저장할 리스트 초기화
+
+model.eval() # 모델을 평가 모드로 설정 (드롭아웃 비활성화, 배치 정규화 평균/분산 사용)
+with torch.no_grad(): # 기울기 계산을 비활성화 (메모리 절약 및 연산 속도 향상)
+    for images, labels in test_loader: # 테스트 데이터 로더에서 이미지와 레이블 배치 단위로 가져오기
+        images = images.to(DEVICE) # 이미지를 장치로 이동
+        labels = labels.to(DEVICE) # 레이블을 장치로 이동
+
+        outputs = model(images) # 모델에 이미지(x)를 입력하여 예측 로짓 계산
+        _, predicted = torch.max(outputs, 1) # 예측 로짓 중 가장 높은 값을 가진 클래스 인덱스 선택
+
+        all_labels.extend(labels.cpu().numpy()) # 실제 레이블을 CPU로 옮겨 NumPy 배열로 변환 후 리스트에 추가
+        all_predictions.extend(predicted.cpu().numpy()) # 예측값을 CPU로 옮겨 NumPy 배열로 변환 후 리스트에 추가
+
+# Convert lists to numpy arrays
+all_labels = np.array(all_labels) # 리스트를 NumPy 배열로 변환
+all_predictions = np.array(all_predictions) # 리스트를 NumPy 배열로 변환
+
+# Compute Confusion Matrix
+cm = confusion_matrix(all_labels, all_predictions) # 실제 레이블과 예측값을 사용하여 혼동 행렬 계산
+
+# Get class names for better readability
+class_names = [IDX2CLASS[i] for i in sorted(IDX2CLASS.keys())] # 클래스 인덱스를 이름으로 변환
+
+plt.figure(figsize=(8, 6)) # 혼동 행렬 플롯의 크기 설정
+sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', xticklabels=class_names, yticklabels=class_names) # Seaborn을 사용하여 혼동 행렬 시각화
+plt.xlabel('Predicted Label') # x축 레이블 설정
+plt.ylabel('True Label') # y축 레이블 설정
+plt.title('Confusion Matrix') # 플롯 제목 설정
+plt.show() # 플롯 출력
+
+# Display Classification Report
+print('\nClassification Report:') # 분류 보고서 제목 출력
+print(classification_report(all_labels, all_predictions, target_names=class_names)) # 실제 레이블, 예측값, 클래스 이름을 사용하여 분류 보고서 출력
