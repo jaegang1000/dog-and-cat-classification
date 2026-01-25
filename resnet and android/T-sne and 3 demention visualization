@@ -1,0 +1,43 @@
+from sklearn.manifold import TSNE
+import matplotlib.pyplot as plt
+import seaborn as sns
+import pandas as pd # pandas 라이브러리 임포트
+from mpl_toolkits.mplot3d import Axes3D # 3D 플롯을 위한 임포트 추가
+
+# --- 이전 셀에서 정의된 변수들을 다시 확인하거나 로드합니다. ---
+# all_features, all_labels_for_tsne는 이전 셀에서 추출되었습니다.
+IDX2CLASS = {0: "cat", 1: "dog"}
+
+print("Applying t-SNE with 3 components (this may take a few minutes)...")
+tsne = TSNE(n_components=3, random_state=42, perplexity=30, max_iter=1000) # 3차원으로 축소
+tsne_results = tsne.fit_transform(all_features)
+
+# 시각화를 위한 DataFrame 생성
+tsne_df = pd.DataFrame(data=tsne_results, columns=['Dimension 1', 'Dimension 2', 'Dimension 3']) # 3차원 추가
+tsne_df['Class'] = [IDX2CLASS[label] for label in all_labels_for_tsne]
+
+plt.figure(figsize=(12, 10)) # 플롯 크기 조정
+ax = plt.figure(figsize=(12, 10)).add_subplot(111, projection='3d') # 3D 축 생성
+
+# 3D scatter plot
+scatter = ax.scatter(
+    xs=tsne_df['Dimension 1'],
+    ys=tsne_df['Dimension 2'],
+    zs=tsne_df['Dimension 3'],
+    c=tsne_df['Class'].astype('category').cat.codes, # 클래스별 색상 부여
+    cmap='viridis', # 색상 맵 변경
+    marker='o',
+    alpha=0.7
+)
+
+# 범례 추가
+legend1 = ax.legend(*scatter.legend_elements(),
+                    loc="lower left", title="Classes")
+ax.add_artist(legend1)
+
+ax.set_title('3D t-SNE Visualization of ResNet18 Features on Test Set') # 제목 변경
+ax.set_xlabel('t-SNE Dimension 1')
+ax.set_ylabel('t-SNE Dimension 2')
+ax.set_zlabel('t-SNE Dimension 3') # z축 레이블 추가
+ax.grid(True, linestyle='--', alpha=0.6)
+plt.show()
